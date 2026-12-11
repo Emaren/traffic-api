@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
@@ -19,7 +20,7 @@ class ObservedBrowserInsightsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.db = Path(self.temp.name) / "events.sqlite3"
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.executescript("""
                 CREATE TABLE traffic_browser_events(
                     id INTEGER PRIMARY KEY,
@@ -43,7 +44,7 @@ class ObservedBrowserInsightsTests(unittest.TestCase):
     def add(self, visitor="v1", session="s1", view="p1", event="page_view",
             path="/market", visible=0, country="Canada", stamp="2026-10-20T12:00:00+00:00",
             ua="Mozilla/5.0", project="aoe2hdbets"):
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute(
                 """INSERT INTO traffic_browser_events
                    (project_slug,received_at,event_type,path,visitor_id,session_id,
@@ -127,6 +128,38 @@ class ObservedBrowserInsightsTests(unittest.TestCase):
         self.assertNotIn("Japan", [row["name"] for row in countries])
         self.assertEqual(result["coverage"]["browser_page_views"], 21)
 
+    def test_returning_country_aggregates_count_distinct_sessions_not_pages(self):
+        for n in range(12):
+            visitor = "synthetic-browser-" + str(n)
+            self.add(visitor=visitor, session="first", view="first")
+            self.add(visitor=visitor, session="first", view="extra")
+            if n < 6:
+                self.add(visitor=visitor, session="second", view="first")
+                self.add(visitor=visitor, session="second", view="extra")
+        self.add(visitor="synthetic-browser-6", session="other",
+                 view="private", path="/admin")
+        self.add(visitor="synthetic-browser-7", session="other",
+                 view="bot", ua="HeadlessChrome")
+        self.add(visitor="synthetic-browser-8", session="other",
+                 view="current", stamp="2026-10-21T12:00:00+00:00")
+        result = self.build()
+        self.assertEqual(result["returning_browser_counts"],
+                         [{"name": "Canada", "returning_browser_ids": 6}])
+        self.assertNotIn("synthetic-browser-", str(result))
+
+    def test_returning_country_counts_suppress_small_and_complementary_cohorts(self):
+        for country, returning in (("Canada", 4), ("Germany", 8), ("France", 0)):
+            for n in range(10):
+                visitor = country + "-synthetic-" + str(n)
+                self.add(visitor=visitor, session="first", view="first", country=country)
+                if n < returning:
+                    self.add(visitor=visitor, session="second", view="first", country=country)
+        result = self.build()
+        self.assertEqual(result["returning_browser_counts"], [
+            {"name": country, "returning_browser_ids": None}
+            for country in ("Canada", "France", "Germany")
+        ])
+
     def test_one_real_country_is_one_real_row_not_padded_to_five(self):
         self.add(country="Sweden")
         countries = self.build()["top_countries"]
@@ -206,7 +239,7 @@ class ObservedBrowserInsightsTests(unittest.TestCase):
         alias = self.db.with_name("configured.sqlite3")
         alias.symlink_to(self.db)
         self.assertTrue(alias.is_symlink())
-        self.assertEqual(alias.resolve(strict=True), self.db)
+        self.assertEqual(alias.resolve(strict=True), self.db.resolve(strict=True))
         payload = build_observed_browser_insights(
             "aoe2hdbets",
             db_path=alias,
