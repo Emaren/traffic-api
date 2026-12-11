@@ -43,29 +43,42 @@ def instant(value):
 def eligible(row, now):
     if not isinstance(row, dict):
         return False
+    state = row.get("classification_state")
+    country = row.get("country_code")
+    if not isinstance(state, str) or not isinstance(country, str):
+        return False
+    # Match the existing audience classifier: a known fingerprint alone
+    # is not evidence of a current human arrival.
+    if (row.get("known_identity_signal") or row.get("known_visitor_confirmed")) and not (
+        row.get("authenticated") is True or state == "human_confirmed" or row.get("human_confirmed") is True
+    ):
+        return False
     start = instant(row.get("started_at"))
     end = instant(row.get("ended_at"))
-    # A 60s admission delay and inner 50min start window keep the feed out
+    # Delay at least 60s after last activity (not merely session start).
+    # The inner 50min start window keeps the feed out
     # of the rolling source boundary and avoid immediate individual tracking.
     return (
         row.get("project_slug") == PROJECT and row.get("route_kind") == "page"
-        and row.get("classification_state") in {"likely_human", "human_confirmed"}
+        and state in {"likely_human", "human_confirmed"}
         and row.get("known_automation") is False
         and row.get("route_bundle_spam") is False
         and not row.get("is_burst_cluster")
+        and not row.get("is_network_actor_cluster")
         and not row.get("automation_family")
-        and row.get("geo_resolved") is True and row.get("country_code") in REGIONS
+        and row.get("geo_resolved") is True and country in REGIONS
         and type(row.get("suspicious_score")) is int and 0 <= row["suspicious_score"] < 35
         and isinstance(row.get("session_id"), str) and 0 < len(row["session_id"]) <= 512
         and start is not None and end is not None
         and now-dt.timedelta(minutes=50) <= start <= now-dt.timedelta(seconds=60)
-        and start <= end <= now+dt.timedelta(seconds=5)
+        and start <= end <= now-dt.timedelta(seconds=60)
     )
 
 def source_rows(raw, now):
     need(isinstance(raw, dict) and raw.get("ok") is True
          and raw.get("window_hours") == 1
-         and raw.get("project", {}).get("slug") == PROJECT, "FEED_SCOPE")
+         and isinstance(raw.get("project"), dict)
+         and raw["project"].get("slug") == PROJECT, "FEED_SCOPE")
     at = instant(raw.get("generated_at"))
     need(at is not None and now-dt.timedelta(seconds=180) <= at <= now+dt.timedelta(seconds=5), "FEED_AGE")
     rows = raw.get("live_feed")

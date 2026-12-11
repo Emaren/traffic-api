@@ -12,6 +12,23 @@ class Arrivals(unittest.TestCase):
         self.assertTrue(eligible(row(),NOW))
         for change in [dict(known_automation=True),dict(classification_state="candidate"),dict(classification_state="bot"),dict(route_kind="api"),dict(suspicious_score=35),dict(country_code="ZZ"),dict(geo_resolved=False),dict(automation_family="crawler"),dict(started_at="2026-11-28T22:59:50Z"),dict(started_at="2026-11-28T21:50:00Z")]:
             self.assertFalse(eligible(row(**change),NOW))
+    def test_known_identity_requires_current_human_evidence(self):
+        self.assertFalse(eligible(row(known_visitor_confirmed=True),NOW))
+        self.assertFalse(eligible(row(known_identity_signal=True),NOW))
+        self.assertFalse(eligible(row(known_visitor_confirmed=True,authenticated="true"),NOW))
+        self.assertTrue(eligible(row(known_visitor_confirmed=True,authenticated=True),NOW))
+        self.assertTrue(eligible(row(known_visitor_confirmed=True,classification_state="human_confirmed"),NOW))
+        self.assertFalse(eligible(row(is_network_actor_cluster=True),NOW))
+    def test_delay_applies_to_last_activity(self):
+        self.assertTrue(eligible(row(ended_at="2026-11-28T22:59:00Z"),NOW))
+        self.assertFalse(eligible(row(ended_at="2026-11-28T22:59:01Z"),NOW))
+        self.assertFalse(eligible(row(ended_at="2026-11-28T23:00:00Z"),NOW))
+    def test_malformed_input_fails_closed(self):
+        for changes in [dict(country_code=[]),dict(classification_state={}),dict(country_code=None)]:
+            self.assertFalse(eligible(row(**changes),NOW))
+        payload=dict(ok=True,window_hours=1,project=None,generated_at=NOW.isoformat(),visible_count=0,live_feed=[])
+        with self.assertRaisesRegex(RuntimeError,"FEED_SCOPE"):
+            source_rows(payload,NOW)
     def test_stable_counter_and_private_projection(self):
         with sqlite3.connect(":memory:") as db:
             initialize(db)
