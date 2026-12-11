@@ -281,6 +281,7 @@ def build_observed_browser_insights(
     # maximum measured visible times. Zero-second sessions do not enter the mean.
     by_session: dict[tuple[str, str], int] = defaultdict(int)
     distinct_country_visitors: dict[str, set[str]] = defaultdict(set)
+    country_browser_sessions: dict[tuple[str, str], set[str]] = defaultdict(set)
     geolocated = 0
     for (visitor, session, view), item in page_views.items():
         by_session[(visitor, session)] += duration_by_view[(visitor, session, view)]
@@ -288,6 +289,7 @@ def build_observed_browser_insights(
         if country and country.lower() not in {"unknown", "n/a", "-"}:
             geolocated += 1
             distinct_country_visitors[country].add(visitor)
+            country_browser_sessions[(country, visitor)].add(session)
     positive_ms = [ms for ms in by_session.values() if ms > 0]
     # Rank distinct observed browser IDs, never requests. Browser identifiers
     # are not verified people; publish only country-level aggregate counts,
@@ -330,6 +332,22 @@ def build_observed_browser_insights(
                 "observed_browser_ids": count,
             }
             for country, count in country_counts[:5]
+        ],
+        # Same completed-day cohort and country ranking; no individual
+        # visitor rows, event times, or underlying browser/session identifiers.
+        # Suppress both small returning and small complementary cohorts.
+        "returning_browser_counts": [
+            {
+                "name": country,
+                "returning_browser_ids": returning
+                if returning >= MIN_COUNTRY_VISITORS
+                and count - returning >= MIN_COUNTRY_VISITORS else None,
+            }
+            for country, count in country_counts[:5]
+            for returning in [sum(
+                len(country_browser_sessions[(country, visitor)]) >= 2
+                for visitor in distinct_country_visitors[country]
+            )]
         ],
         "top_pages": [
             {"path": path, "page_views": count} for path, count in pages
