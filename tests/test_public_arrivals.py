@@ -45,4 +45,18 @@ class Arrivals(unittest.TestCase):
         for changed in [dict(window_hours=24),dict(generated_at="2026-11-28T22:50:00Z"),dict(visible_count=100,live_feed=[row()]*100)]:
             with self.assertRaises(RuntimeError):source_rows(payload|changed,NOW)
 
+    def test_upstream_feed_excludes_stale_browser_telemetry(self):
+        from unittest.mock import patch
+        from app.services.traffic import overview
+        clean=row(session_id="synthetic-clean")
+        stale=[row(session_id="synthetic-stale-"+field, **{field:cap}) for field,cap in [("total_seconds",86399),("engaged_seconds",86399),("browser_visible_ms",86399000),("browser_dwell_ms",86399000)]]
+        malformed=row(session_id="synthetic-malformed",browser_visible_ms="invalid")
+        with patch.object(overview,"_build_session_snapshot",return_value={"sessions":[clean,*stale,malformed]}),patch.object(overview,"iso_now",return_value=NOW.isoformat()):
+            payload=overview.build_project_live_feed(project_slug="aoe2hdbets",window_hours=1,limit=100)
+        self.assertEqual(payload["visible_count"],6)
+        self.assertEqual(source_rows(payload,NOW),[clean])
+        with sqlite3.connect(":memory:") as db:
+            initialize(db)
+            self.assertEqual(project(db,source_rows(payload,NOW),NOW,b"k"*32,lambda _:None)["counter"],1)
+
 if __name__=="__main__":unittest.main()

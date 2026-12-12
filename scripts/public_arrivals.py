@@ -53,6 +53,15 @@ def eligible(row, now):
         row.get("authenticated") is True or state == "human_confirmed" or row.get("human_confirmed") is True
     ):
         return False
+    # Match the existing overview stale-browser exclusion. Capped day-old
+    # telemetry is not a current arrival, even if the latest beacon is fresh.
+    for field, cap in (("total_seconds", 86399), ("engaged_seconds", 86399),
+                       ("browser_visible_ms", 86399000), ("browser_dwell_ms", 86399000)):
+        value = row.get(field)
+        if value is None:
+            continue
+        if type(value) is not int or not 0 <= value < cap:
+            return False
     start = instant(row.get("started_at"))
     end = instant(row.get("ended_at"))
     # Delay at least 60s after last activity (not merely session start).
