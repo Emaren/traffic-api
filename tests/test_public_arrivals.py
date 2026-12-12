@@ -1,5 +1,6 @@
 import datetime as dt
 import sqlite3
+from contextlib import closing
 import unittest
 from scripts.public_arrivals import eligible,initialize,project,source_rows
 
@@ -30,7 +31,7 @@ class Arrivals(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"FEED_SCOPE"):
             source_rows(payload,NOW)
     def test_stable_counter_and_private_projection(self):
-        with sqlite3.connect(":memory:") as db:
+        with closing(sqlite3.connect(":memory:")) as db:
             initialize(db)
             p=project(db,[row()],NOW,b"k"*32,lambda _:2)
             self.assertEqual(p["rows"],[dict(sequence=1,countryCode="CA",visits=2)])
@@ -55,7 +56,7 @@ class Arrivals(unittest.TestCase):
             payload=overview.build_project_live_feed(project_slug="aoe2hdbets",window_hours=1,limit=100)
         self.assertEqual(payload["visible_count"],6)
         self.assertEqual(source_rows(payload,NOW),[clean])
-        with sqlite3.connect(":memory:") as db:
+        with closing(sqlite3.connect(":memory:")) as db:
             initialize(db)
             self.assertEqual(project(db,source_rows(payload,NOW),NOW,b"k"*32,lambda _:None)["counter"],1)
 
